@@ -1,0 +1,237 @@
+// StratosFlow — internal ticketing system schema
+// SQLite for MVP. Swap the `provider` to postgresql later — schema is portable.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Workflow {
+  id          String            @id @default(cuid())
+  name        String            @unique
+  description String?
+  isActive    Boolean           @default(true)
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  statuses    WorkflowStatus[]
+  transitions WorkflowTransition[]
+  tickets     Ticket[]
+}
+
+model WorkflowStatus {
+  id         String   @id @default(cuid())
+  workflowId String
+  name       String
+  orderIndex Int      @default(0)
+  // category: one of "open" | "in_progress" | "resolved" | "closed"
+  category   String   @default("open")
+  isDefault  Boolean  @default(false)
+  color      String   @default("#64748b")
+  createdAt  DateTime @default(now())
+
+  workflow         Workflow             @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  outgoing         WorkflowTransition[] @relation("FromStatus")
+  incoming         WorkflowTransition[] @relation("ToStatus")
+  ticketsCurrent   Ticket[]             @relation("CurrentStatus")
+
+  @@unique([workflowId, name])
+  @@index([workflowId, orderIndex])
+}
+
+model WorkflowTransition {
+  id                 String   @id @default(cuid())
+  workflowId         String
+  fromStatusId       String
+  toStatusId         String
+  buttonLabel        String
+  buttonColor        String   @default("#345bff")
+  requiresComment    Boolean  @default(false)
+  requiresConfirmation Boolean @default(false)
+  requiresAssignee   Boolean  @default(false)
+  setsPriority       String?  // optional priority override on transition
+  sortOrder          Int      @default(0)
+  createdAt          DateTime @default(now())
+
+  workflow   Workflow       @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  fromStatus WorkflowStatus @relation("FromStatus", fields: [fromStatusId], references: [id], onDelete: Cascade)
+  toStatus   WorkflowStatus @relation("ToStatus",   fields: [toStatusId],   references: [id], onDelete: Cascade)
+
+  @@index([workflowId, fromStatusId, sortOrder])
+}
+
+model StaffMember {
+  id        String   @id @default(cuid())
+  name      String
+  role      String?
+  team      String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  assignedTickets Ticket[] @relation("Assignee")
+}
+
+// ----- NextAuth identity tables + role -----
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  emailVerified DateTime?
+  image         String?
+  password      String?   // hashed; null for OAuth-only users
+  role          String    @default("user") // user | admin | super_admin
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  accounts       Account[]
+  sessions       Session[]
+  createdTickets Ticket[]  @relation("TicketCreator")
+
+  @@index([role])
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model Ticket {
+  id              String   @id @default(cuid())
+  ticketNumber    String   @unique
+  subject         String
+  description     String?
+  creatorUserId   String?          // filer — derived from auth session
+  customerName    String           // auto-set from creator; admin can override
+  customerContact String?          // auto-set from creator; admin can override
+  workflowId      String
+  currentStatusId String
+  priority        String   @default("normal") // low | normal | high | urgent
+  assigneeId      String?
+  sourceChannel   String?  @default("website")
+  orderId         String?
+  productName     String?
+  company         String?
+  internalNotes   String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  closedAt        DateTime?
+
+  workflow      Workflow          @relation(fields: [workflowId], references: [id])
+  currentStatus WorkflowStatus    @relation("CurrentStatus", fields: [currentStatusId], references: [id])
+  assignee      StaffMember?      @relation("Assignee", fields: [assigneeId], references: [id])
+  creator       User?             @relation("TicketCreator", fields: [creatorUserId], references: [id])
+  comments      TicketComment[]
+  activities    TicketActivity[]
+  attachments   Attachment[]
+  tags          TicketTag[]
+
+  @@index([workflowId, currentStatusId])
+  @@index([assigneeId])
+  @@index([creatorUserId])
+  @@index([createdAt])
+}
+
+model TicketComment {
+  id         String   @id @default(cuid())
+  ticketId   String
+  authorName String
+  body       String
+  isInternal Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+}
+
+model TicketActivity {
+  id          String   @id @default(cuid())
+  ticketId    String
+  actionType  String   // created | status_changed | assigned | priority_changed | comment_added | workflow_changed | attachment_added | reopened | closed
+  actionLabel String
+  actorName   String?
+  oldValue    String?
+  newValue    String?
+  metadata    String?  // JSON-encoded blob
+  createdAt   DateTime @default(now())
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+}
+
+model Attachment {
+  id         String   @id @default(cuid())
+  ticketId   String
+  fileName   String
+  url        String
+  sizeBytes  Int      @default(0)
+  uploadedBy String?
+  createdAt  DateTime @default(now())
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+}
+
+model Tag {
+  id        String      @id @default(cuid())
+  name      String      @unique
+  color     String      @default("#64748b")
+  createdAt DateTime    @default(now())
+
+  tickets TicketTag[]
+}
+
+model TicketTag {
+  ticketId String
+  tagId    String
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  tag    Tag    @relation(fields: [tagId],    references: [id], onDelete: Cascade)
+
+  @@id([ticketId, tagId])
+}
+
+model Counter {
+  key   String @id
+  value Int    @default(0)
+}

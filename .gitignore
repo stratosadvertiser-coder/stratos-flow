@@ -1,0 +1,34 @@
+# dependencies
+node_modules
+.pnp
+.pnp.*
+
+# next.js
+.next
+out
+dist
+next-env.d.ts
+
+# production
+build
+
+# misc
+*.log
+.DS_Store
+.vscode
+.idea
+
+# local env files — never commit real secrets
+.env
+.env.local
+.env.*.local
+
+# database artifacts (SQLite dev DB)
+prisma/dev.db
+prisma/dev.db-journal
+dev.db
+dev.db-journal
+
+# Claude local settings / preview state
+.claude/settings.local.json
+.claude/preview
